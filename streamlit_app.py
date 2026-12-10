@@ -130,9 +130,9 @@ if col_sr.button("🔍 CARI"):
     if m_id:
         try:
             with st.spinner("Mengambil data..."):
-                m_res = requests.get(f"https://api.shngm.io/v1/manga/detail/{m_id}", headers=HEADERS).json()
+                m_res = requests.get(f"https://api.shinigami.io/v1/manga/detail/{m_id}", headers=HEADERS).json()
                 if "data" in m_res:
-                    c_res = requests.get(f"https://api.shngm.io/v1/chapter/{m_id}/list?page=1&page_size=1500", headers=HEADERS).json()
+                    c_res = requests.get(f"https://api.shinigami.io/v1/chapter/{m_id}/list?page=1&page_size=1500", headers=HEADERS).json()
                     chapters = sorted(c_res["data"], key=lambda x: float(x['chapter_number']))
                     
                     st.session_state.manga_data = {
@@ -238,7 +238,7 @@ if st.session_state.manga_data:
                         with zipfile.ZipFile(zip_path, "w") as m_zip:
                             for label in batch:
                                 st_info.markdown(f"⏳ Memproses: `{label}`")
-                                res_ch = requests.get(f"https://api.shngm.io/v1/chapter/detail/{m['map'][label]}", headers=HEADERS).json()["data"]
+                                res_ch = requests.get(f"https://api.shinigami.io/v1/chapter/detail/{m['map'][label]}", headers=HEADERS).json()["data"]
                                 urls = [res_ch["base_url"] + res_ch["chapter"]["path"] + img for img in res_ch["chapter"]["data"]]
                                 
                                 with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
