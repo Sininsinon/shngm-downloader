@@ -70,7 +70,7 @@ st.markdown("""
     """, unsafe_allow_html=True)
 
 # --- CORE FUNCTIONS ---
-HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://shngm.io/"}
+HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://shinigami.io/"}
 
 # Setup Session dengan Retry
 def get_session():
