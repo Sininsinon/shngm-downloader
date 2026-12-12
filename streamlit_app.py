@@ -70,7 +70,7 @@ st.markdown("""
     """, unsafe_allow_html=True)
 
 # --- CORE FUNCTIONS ---
-HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://shinigami.io/"}
+HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://shngm.io/"}
 
 # Setup Session dengan Retry
 def get_session():
@@ -97,6 +97,25 @@ def fetch_image(url):
         return r.content if r.status_code == 200 else None
     except: 
         return None
+
+def fetch_all_chapters(manga_id):
+    """Ambil SEMUA chapter dengan mengikuti cursor (server membatasi 12 per halaman)."""
+    chapters = {}
+    cursor = None
+    url = f"https://api.shinigami.io/v1/chapter/{manga_id}/list"
+    while True:
+        params = {"limit": 2000}
+        if cursor:
+            params["cursor"] = cursor
+        js = requests.get(url, headers=HEADERS, params=params, timeout=30).json()
+        for c in js.get("data") or []:
+            chapters[c["chapter_id"]] = c
+        meta = js.get("meta") or {}
+        next_cursor = meta.get("next_cursor")
+        if not meta.get("has_next") or not next_cursor or next_cursor == cursor:
+            break
+        cursor = next_cursor
+    return sorted(chapters.values(), key=lambda x: float(x['chapter_number']))
 
 # --- STATE MANAGEMENT ---
 if 'manga_data' not in st.session_state: st.session_state.manga_data = None
@@ -132,8 +151,7 @@ if col_sr.button("🔍 CARI"):
             with st.spinner("Mengambil data..."):
                 m_res = requests.get(f"https://api.shinigami.io/v1/manga/detail/{m_id}", headers=HEADERS).json()
                 if "data" in m_res:
-                    c_res = requests.get(f"https://api.shinigami.io/v1/chapter/{m_id}/list?page=1&page_size=1000", headers=HEADERS).json()
-                    chapters = sorted(c_res["data"], key=lambda x: float(x['chapter_number']))
+                    chapters = fetch_all_chapters(m_id)
                     
                     st.session_state.manga_data = {
                         "title": m_res["data"]["title"],
