@@ -132,7 +132,7 @@ if col_sr.button("🔍 CARI"):
             with st.spinner("Mengambil data..."):
                 m_res = requests.get(f"https://api.shinigami.io/v1/manga/detail/{m_id}", headers=HEADERS).json()
                 if "data" in m_res:
-                    c_res = requests.get(f"https://api.shinigami.io/v1/chapter/{m_id}/list?page=1&page_size=1500", headers=HEADERS).json()
+                    c_res = requests.get(f"https://api.shinigami.io/v1/chapter/{m_id}/list?page=1&page_size=1000", headers=HEADERS).json()
                     chapters = sorted(c_res["data"], key=lambda x: float(x['chapter_number']))
                     
                     st.session_state.manga_data = {
