@@ -177,13 +177,6 @@ if st.session_state.manga_data:
         </div>
     """, unsafe_allow_html=True)
 
-    zip_chunk = st.radio(
-        "Ukuran per file ZIP:",
-        [5, 10, 20],
-        horizontal=True,
-        format_func=lambda n: f"{n} Chapter",
-    )
-
     mode = st.radio("Mode Pilih:", ["Manual", "Batch (Rentang)", "Paket (Per 20 Ch)"], horizontal=True)
     
     selected = []
@@ -220,8 +213,8 @@ if st.session_state.manga_data:
         p_sel = st.selectbox("Pilih Paket Download:", preset_options)
         if p_sel:
             selected = preset_mapping[p_sel]
-            jml_zip = (len(selected) // zip_chunk) + (1 if len(selected) % zip_chunk != 0 else 0)
-            st.info(f"💡 Memilih {len(selected)} chapter. Akan dipecah menjadi {jml_zip} file ZIP ({zip_chunk} chapter per ZIP).")
+            jml_zip = (len(selected) // 5) + (1 if len(selected) % 5 != 0 else 0)
+            st.info(f"💡 Memilih {len(selected)} chapter. Akan dipecah menjadi {jml_zip} file ZIP.")
 
     if st.button("🚀 MULAI PROSES SEKARANG", type="primary"):
         if not selected:
@@ -232,7 +225,7 @@ if st.session_state.manga_data:
                 st.session_state.dl_list = [] 
                 sorted_sel = sorted(selected, key=extract_number)
                 
-                batches = [sorted_sel[i:i + zip_chunk] for i in range(0, len(sorted_sel), zip_chunk)]
+                batches = [sorted_sel[i:i + 5] for i in range(0, len(sorted_sel), 5)]
                 
                 pbar = st.progress(0)
                 st_info = st.empty()
