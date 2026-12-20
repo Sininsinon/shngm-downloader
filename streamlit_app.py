@@ -5,16 +5,27 @@ import zipfile
 import re
 import concurrent.futures
 import os
+import json
+import time
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 # --- CONFIG ---
-st.set_page_config(page_title="SHNGM Downloader", page_icon="📖", layout="centered")
+st.set_page_config(page_title="SHNGM Downloader", page_icon=":material/menu_book:", layout="centered")
 
 # --- CSS & JAVASCRIPT (ANTI-SLEEP) ---
 st.markdown("""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
+    .material-symbols-rounded {
+        font-family: 'Material Symbols Rounded';
+        font-weight: normal; font-style: normal; line-height: 1;
+        letter-spacing: normal; text-transform: none; display: inline-block;
+        white-space: nowrap; word-wrap: normal; direction: ltr;
+        font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased;
+        vertical-align: -0.15em;
+    }
     .stApp { background-color: #181C14 !important; color: #ECDFCC !important; font-family: 'Inter', sans-serif !important; }
     
     /* Input Style */
@@ -72,6 +83,53 @@ st.markdown("""
 # --- CORE FUNCTIONS ---
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://shngm.io/"}
 
+# --- PEMBERSIHAN PENYIMPANAN ---
+MAX_AGE_HOURS = 24        # hapus ZIP yang lebih tua dari ini
+MAX_TOTAL_MB = 2048       # batas total folder static
+MIN_KEEP_MINUTES = 10    # jangan hapus file yang baru dibuat
+
+def micon(name, size=18):
+    """Ikon Material Symbols untuk dipakai di dalam markdown HTML."""
+    return f"<span class='material-symbols-rounded' style='font-size:{size}px'>{name}</span>"
+
+def sweep_static(max_age_hours=MAX_AGE_HOURS, max_total_mb=MAX_TOTAL_MB):
+    """Bersihkan otomatis: hapus ZIP kedaluwarsa, lalu LRU jika melebihi batas."""
+    if not os.path.isdir("static"):
+        return
+    now = time.time()
+    sisa = []
+    for name in os.listdir("static"):
+        path = os.path.join("static", name)
+        if not name.lower().endswith(".zip") or not os.path.isfile(path):
+            continue
+        try:
+            stat = os.stat(path)
+        except OSError:
+            continue
+        umur = now - stat.st_mtime
+        if umur > max_age_hours * 3600 and umur > MIN_KEEP_MINUTES * 60:
+            try:
+                os.remove(path)
+                continue
+            except OSError:
+                pass
+        sisa.append((stat.st_mtime, stat.st_size, path))
+
+    total = sum(size for _, size, _ in sisa)
+    batas = max_total_mb * 1024 * 1024
+    for mtime, size, path in sorted(sisa):
+        if total <= batas:
+            break
+        if now - mtime < MIN_KEEP_MINUTES * 60:
+            continue
+        try:
+            os.remove(path)
+            total -= size
+        except OSError:
+            pass
+
+sweep_static()
+
 # Setup Session dengan Retry
 def get_session():
     session = requests.Session()
@@ -117,17 +175,117 @@ def fetch_all_chapters(manga_id):
         cursor = next_cursor
     return sorted(chapters.values(), key=lambda x: float(x['chapter_number']))
 
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+def cari_manga(q):
+    """Cari manga berdasarkan judul lewat /v1/manga/list?q=."""
+    r = requests.get(
+        "https://api.shinigami.io/v1/manga/list",
+        headers=HEADERS, params={"q": q, "limit": 50}, timeout=30,
+    )
+    r.raise_for_status()
+    return r.json().get("data") or []
+
+def muat_manga(manga_id):
+    """Ambil detail + chapter, simpan ke session. False kalau ID tidak ada."""
+    m_res = requests.get(f"https://api.shinigami.io/v1/manga/detail/{manga_id}", headers=HEADERS, timeout=30).json()
+    if "data" not in m_res:
+        return False
+    chapters = fetch_all_chapters(manga_id)
+    st.session_state.manga_data = {
+        "manga_id": manga_id,
+        "title": m_res["data"]["title"],
+        "raw": chapters,
+        "map": {f"Ch {c['chapter_number']}": c["chapter_id"] for c in chapters},
+    }
+    st.session_state.dl_list = []
+    return True
+
+def norm_judul(text):
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
 # --- STATE MANAGEMENT ---
+HISTORY_FILE = os.path.join("static", "history.json")
+
+def load_history():
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+def save_history(history):
+    try:
+        os.makedirs("static", exist_ok=True)
+        tmp = HISTORY_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(history, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, HISTORY_FILE)
+    except OSError:
+        pass
+
 if 'manga_data' not in st.session_state: st.session_state.manga_data = None
 if 'dl_list' not in st.session_state: st.session_state.dl_list = []
+if 'history' not in st.session_state: st.session_state.history = load_history()
+
+def catat_riwayat(judul, filename, path, label, manga_id=None):
+    """Simpan ZIP ke riwayat (JSON di disk + sesi); ganti entri bernama sama."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    item = {
+        "filename": filename,
+        "path": path,
+        "title": judul,
+        "manga_id": manga_id or "",
+        "label": label,
+        "size": size,
+        "waktu": time.strftime("%Y-%m-%d %H:%M"),
+    }
+    history = [h for h in load_history() if h.get("filename") != filename]
+    history.insert(0, item)
+    save_history(history)
+    st.session_state.history = history
+
+def backfill_history_ids():
+    """Lengkapi manga_id entri lama (sekali per entri), lalu simpan ke JSON."""
+    hist = load_history()
+    berubah = False
+    for h in hist:
+        if h.get("manga_id") or not h.get("title"):
+            continue
+        try:
+            hasil = cari_manga(h["title"])
+        except Exception:
+            continue
+        target = norm_judul(h["title"])
+        cocok = next((x for x in hasil if norm_judul(x.get("title")) == target), None)
+        if not cocok:
+            # judul di riwayat bisa terpotong 40 karakter
+            cocok = next((x for x in hasil if x.get("manga_id") and (
+                norm_judul(x.get("title")).startswith(target)
+                or target.startswith(norm_judul(x.get("title")))
+            )), None)
+        if cocok:
+            h["manga_id"] = cocok["manga_id"]
+            berubah = True
+    if berubah:
+        save_history(hist)
+        st.session_state.history = hist
+
+if not st.session_state.get("_backfill"):
+    st.session_state["_backfill"] = True
+    backfill_history_ids()
 
 # --- UI ---
-st.markdown("<h1 style='text-align: center;'>📖 SHNGM</h1>", unsafe_allow_html=True)
+st.markdown(f"<h1 style='text-align: center;'>{micon('menu_book', 34)} SHNGM</h1>", unsafe_allow_html=True)
 
 # --- PANDUAN AMBIL ID ---
-st.markdown("""
+st.markdown(f"""
 <div class='guide-box'>
-    <h4 style='margin-top: 0px; margin-bottom: 10px; color: #ECDFCC;'>💡 Cara Mengambil ID Komik</h4>
+    <h4 style='margin-top: 0px; margin-bottom: 10px; color: #ECDFCC;'>{micon('lightbulb')} Cara Mengambil ID Komik</h4>
     <ol style='margin-bottom: 15px; padding-left: 20px; color: #ECDFCC;'>
         <li>Buka web Shinigami dan masuk ke halaman profil komik yang ingin diunduh.</li>
         <li>Lihat kolom alamat web (URL) di bagian atas browser.</li>
@@ -137,32 +295,56 @@ st.markdown("""
         <span style='color: #697565;'>https://c.shinigami.asia/series/</span><b style='color: #FFD700;'>b5f07831-f952-4919-af7c-aae4cadeb607</b>
     </div>
     <div style='margin-top: 8px; font-size: 12px; color: #697565;'>
-        ☝️ <i>Hanya salin kode yang berwarna <b>kuning</b> di atas, lalu tempel di kotak pencarian bawah.</i>
+        {micon('touch_app', 16)} <i>Tempel ID-nya, atau ketik judul komik, di kotak pencarian bawah.</i>
     </div>
 </div>
 """, unsafe_allow_html=True)
 
 col_in, col_sr = st.columns([3, 1])
-m_id = col_in.text_input("Manga ID", placeholder="Tempel ID di sini...", label_visibility="collapsed")
+m_id = col_in.text_input("ID / Judul", placeholder="Tempel ID atau ketik judul komik...", label_visibility="collapsed")
 
-if col_sr.button("🔍 CARI"):
-    if m_id:
+if col_sr.button("CARI", icon=":material/search:"):
+    teks = (m_id or "").strip()
+    if teks:
         try:
             with st.spinner("Mengambil data..."):
-                m_res = requests.get(f"https://api.shinigami.io/v1/manga/detail/{m_id}", headers=HEADERS).json()
-                if "data" in m_res:
-                    chapters = fetch_all_chapters(m_id)
-                    
-                    st.session_state.manga_data = {
-                        "title": m_res["data"]["title"],
-                        "raw": chapters,
-                        "map": {f"Ch {c['chapter_number']}": c["chapter_id"] for c in chapters}
-                    }
-                    st.session_state.dl_list = []
+                found = UUID_RE.search(teks)
+                if found:
+                    st.session_state.search_results = []
+                    if not muat_manga(found.group(0)):
+                        st.error("ID Manga tidak ditemukan.", icon=":material/search_off:")
                 else:
-                    st.error("ID Manga tidak ditemukan.")
+                    st.session_state.search_results = cari_manga(teks)
+                    if not st.session_state.search_results:
+                        st.error("Komik tidak ditemukan.", icon=":material/search_off:")
         except Exception as e:
-            st.error("Terjadi gangguan koneksi.")
+            st.error("Terjadi gangguan koneksi.", icon=":material/wifi_off:")
+
+# --- HASIL PENCARIAN JUDUL ---
+hasil = st.session_state.get("search_results") or []
+if hasil:
+    peta = {
+        f"{x.get('title')} ({(x.get('manga_id') or '')[:8]})": x
+        for x in hasil if x.get("manga_id")
+    }
+    if peta:
+        pilih_label = st.selectbox("Hasil pencarian:", list(peta), icon=":material/travel_explore:")
+        pilih = peta[pilih_label]
+        col_cv, col_go = st.columns([1, 3])
+        if pilih.get("cover_image_url"):
+            col_cv.image(pilih["cover_image_url"], width=120)
+        with col_go:
+            st.caption(f"ID: {pilih['manga_id']}")
+            if st.button("Buka komik ini", icon=":material/open_in_new:"):
+                try:
+                    with st.spinner("Mengambil data..."):
+                        if muat_manga(pilih["manga_id"]):
+                            st.session_state.search_results = []
+                            st.rerun()
+                        else:
+                            st.error("ID Manga tidak ditemukan.", icon=":material/search_off:")
+                except Exception:
+                    st.error("Terjadi gangguan koneksi.", icon=":material/wifi_off:")
 
 if st.session_state.manga_data:
     m = st.session_state.manga_data
@@ -184,7 +366,7 @@ if st.session_state.manga_data:
         format_func=lambda n: f"{n} Chapter",
     )
 
-    mode = st.radio("Mode Pilih:", ["Manual", "Batch (Rentang)", "Paket (Per 20 Ch)"], horizontal=True)
+    mode = st.radio("Mode Pilih:", ["Manual", "Batch (Rentang)", "Paket"], horizontal=True)
     
     selected = []
     if mode == "Manual":
@@ -202,15 +384,26 @@ if st.session_state.manga_data:
         s_ch = col_b1.number_input("Mulai Ch:", min_value=min(nums), max_value=max(nums), value=min(nums))
         e_ch = col_b2.number_input("Sampai Ch:", min_value=min(nums), max_value=max(nums), value=max(nums))
         selected = [f"Ch {c['chapter_number']}" for c in m['raw'] if s_ch <= float(c['chapter_number']) <= e_ch]
-        st.info(f"💡 {len(selected)} Chapter terpilih")
+        st.info(f"{len(selected)} Chapter terpilih", icon=":material/lightbulb:")
         
     else: 
         sorted_raw = sorted(m['raw'], key=lambda x: float(x['chapter_number']))
-        chunked_20 = [sorted_raw[i:i + 20] for i in range(0, len(sorted_raw), 20)]
+        paket_size = st.radio(
+            "Ukuran paket:",
+            [20, 40, 60, 80, 100],
+            horizontal=True,
+            format_func=lambda n: f"{n} Chapter",
+        )
+        if paket_size >= 60:
+            st.warning(
+                "Paket besar: proses lebih lama dan disk cepat penuh. ZIP tetap maksimal 20 chapter.",
+                icon=":material/warning:",
+            )
+        chunked_paket = [sorted_raw[i:i + paket_size] for i in range(0, len(sorted_raw), paket_size)]
         
         preset_options = []
         preset_mapping = {}
-        for chunk in chunked_20:
+        for chunk in chunked_paket:
             start = chunk[0]['chapter_number']
             end = chunk[-1]['chapter_number']
             label = f"Chapter {start} - {end} ({len(chunk)} chapter)"
@@ -221,11 +414,11 @@ if st.session_state.manga_data:
         if p_sel:
             selected = preset_mapping[p_sel]
             jml_zip = (len(selected) // zip_chunk) + (1 if len(selected) % zip_chunk != 0 else 0)
-            st.info(f"💡 Memilih {len(selected)} chapter. Akan dipecah menjadi {jml_zip} file ZIP ({zip_chunk} chapter per ZIP).")
+            st.info(f"Memilih {len(selected)} chapter. Akan dipecah menjadi {jml_zip} file ZIP ({zip_chunk} chapter per ZIP).", icon=":material/lightbulb:")
 
-    if st.button("🚀 MULAI PROSES SEKARANG", type="primary"):
+    if st.button("MULAI PROSES SEKARANG", type="primary", icon=":material/rocket_launch:"):
         if not selected:
-            st.warning("Silahkan pilih chapter!")
+            st.warning("Silahkan pilih chapter!", icon=":material/warning:")
         else:
             prog_container = st.container()
             with prog_container:
@@ -262,7 +455,7 @@ if st.session_state.manga_data:
 
                         with zipfile.ZipFile(zip_path, "w") as m_zip:
                             for label in batch:
-                                st_info.markdown(f"⏳ Memproses: `{label}`")
+                                st_info.markdown(f"{micon('hourglass_top')} Memproses: `{label}`", unsafe_allow_html=True)
                                 res_ch = requests.get(f"https://api.shinigami.io/v1/chapter/detail/{m['map'][label]}", headers=HEADERS).json()["data"]
                                 urls = [res_ch["base_url"] + res_ch["chapter"]["path"] + img for img in res_ch["chapter"]["data"]]
                                 
@@ -286,17 +479,18 @@ if st.session_state.manga_data:
                         st.session_state.dl_list.append({
                             "filename": file_name,
                             "path": zip_path,
-                            "label": f"📂 Download Ch {str_start} - {str_end}"
+                            "label": f"Download Ch {str_start} - {str_end}"
                         })
+                        catat_riwayat(m['title'], file_name, zip_path, f"Ch {str_start} - {str_end}", m.get('manga_id'))
                         pbar.progress((b_idx + 1) / len(batches))
                     
-                    st_info.success("✅ Semua paket selesai diproses!")
+                    st_info.success("Semua paket selesai diproses!", icon=":material/check_circle:")
                 except Exception as e:
-                    st.error(f"Terjadi kesalahan saat build: {e}")
+                    st.error(f"Terjadi kesalahan saat build: {e}", icon=":material/error:")
 
     if st.session_state.dl_list:
         st.markdown("<hr>", unsafe_allow_html=True)
-        st.subheader("📁 Hasil Download:")
+        st.subheader("Hasil Download:", icon=":material/folder_zip:")
         for item in st.session_state.dl_list:
             if os.path.exists(item["path"]):
                 # Pakai download_button (bukan link /app/static) karena file statis
@@ -308,14 +502,60 @@ if st.session_state.manga_data:
                     mime="application/zip",
                     key=f"dl_{item['filename']}",
                     on_click="ignore",
+                    icon=":material/download:",
                 )
 
-        st.markdown("<br>", unsafe_allow_html=True)
-        if st.button("🗑️ Bersihkan Server & Mulai Baru", type="secondary"):
-            for item in st.session_state.dl_list:
-                if os.path.exists(item["path"]):
-                    os.remove(item["path"])
-            st.session_state.dl_list = []
-            st.rerun()
+# --- RIWAYAT DOWNLOAD (selalu tersedia, dikelompokkan per komik) ---
+with st.expander(f"Riwayat Download ({len(st.session_state.history)})", icon=":material/history:"):
+    if not st.session_state.history:
+        st.caption("Belum ada riwayat.")
+    else:
+        grup = {}
+        for h in st.session_state.history:
+            grup.setdefault(h.get("title") or "Tanpa judul", []).append(h)
 
-st.markdown("<br><p style='text-align: center; color: #697565; font-size: 11px;'>Simple • Fast • No Sleep Mode Active</p>", unsafe_allow_html=True)
+        for gi, (judul, items) in enumerate(grup.items()):
+            if gi:
+                st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
+            total_mb = sum(h["size"] for h in items) / 1024 / 1024
+            st.markdown(f"**{judul}** · {len(items)} ZIP · {total_mb:.0f} MB")
+            manga_id = next((h.get("manga_id") for h in items if h.get("manga_id")), "")
+            if manga_id:
+                st.code(manga_id, language=None)
+            else:
+                st.caption("ID tidak tersedia")
+            for h in items:
+                mb = h["size"] / 1024 / 1024
+                if os.path.exists(h["path"]):
+                    st.download_button(
+                        label=f"{h['label']} • {mb:.0f} MB • {h['waktu']}",
+                        data=lambda p=h["path"]: open(p, "rb"),
+                        file_name=h["filename"],
+                        mime="application/zip",
+                        key=f"hist_{h['filename']}",
+                        on_click="ignore",
+                        icon=":material/download:",
+                    )
+                else:
+                    st.caption(f"{h['label']} • {mb:.0f} MB • {h['waktu']} • kedaluwarsa (file sudah dibersihkan)")
+
+    if st.session_state.history and st.button("Hapus Riwayat", icon=":material/history_toggle_off:"):
+        st.session_state.history = []
+        save_history([])
+        st.rerun()
+
+# --- PEMBERSIHAN MANUAL (selalu tersedia) ---
+st.markdown("<br>", unsafe_allow_html=True)
+if st.button("Bersihkan Server & Mulai Baru", type="secondary", icon=":material/delete_sweep:"):
+    # Hapus SEMUA zip hasil unduhan di static, termasuk sisa sesi sebelumnya
+    if os.path.isdir("static"):
+        for name in os.listdir("static"):
+            if name.lower().endswith(".zip"):
+                try:
+                    os.remove(os.path.join("static", name))
+                except OSError:
+                    pass
+    st.session_state.dl_list = []
+    st.rerun()
+
+st.markdown(f"<br><p style='text-align: center; color: #697565; font-size: 11px;'>{micon('bolt', 14)} Simple • Fast • No Sleep Mode Active</p>", unsafe_allow_html=True)
