@@ -177,6 +177,13 @@ if st.session_state.manga_data:
         </div>
     """, unsafe_allow_html=True)
 
+    zip_chunk = st.radio(
+        "Ukuran per file ZIP:",
+        [5, 10, 20],
+        horizontal=True,
+        format_func=lambda n: f"{n} Chapter",
+    )
+
     mode = st.radio("Mode Pilih:", ["Manual", "Batch (Rentang)", "Paket (Per 20 Ch)"], horizontal=True)
     
     selected = []
@@ -213,8 +220,8 @@ if st.session_state.manga_data:
         p_sel = st.selectbox("Pilih Paket Download:", preset_options)
         if p_sel:
             selected = preset_mapping[p_sel]
-            jml_zip = (len(selected) // 5) + (1 if len(selected) % 5 != 0 else 0)
-            st.info(f"💡 Memilih {len(selected)} chapter. Akan dipecah menjadi {jml_zip} file ZIP.")
+            jml_zip = (len(selected) // zip_chunk) + (1 if len(selected) % zip_chunk != 0 else 0)
+            st.info(f"💡 Memilih {len(selected)} chapter. Akan dipecah menjadi {jml_zip} file ZIP ({zip_chunk} chapter per ZIP).")
 
     if st.button("🚀 MULAI PROSES SEKARANG", type="primary"):
         if not selected:
@@ -225,7 +232,7 @@ if st.session_state.manga_data:
                 st.session_state.dl_list = [] 
                 sorted_sel = sorted(selected, key=extract_number)
                 
-                batches = [sorted_sel[i:i + 5] for i in range(0, len(sorted_sel), 5)]
+                batches = [sorted_sel[i:i + zip_chunk] for i in range(0, len(sorted_sel), zip_chunk)]
                 
                 pbar = st.progress(0)
                 st_info = st.empty()
@@ -292,19 +299,16 @@ if st.session_state.manga_data:
         st.subheader("📁 Hasil Download:")
         for item in st.session_state.dl_list:
             if os.path.exists(item["path"]):
-                # URL sudah pasti aman dari spasi
-                file_url = f"app/static/{item['filename']}"
-                
-                html_button = f"""
-                <a href="{file_url}" download="{item['filename']}" style="text-decoration: none;">
-                    <button style="width: 100%; background-color: #697565; color: #ECDFCC; border: none; 
-                                   border-radius: 10px; font-weight: 600; padding: 12px; margin-bottom: 10px; 
-                                   cursor: pointer; transition: 0.3s; font-family: 'Inter', sans-serif;">
-                        {item['label']}
-                    </button>
-                </a>
-                """
-                st.markdown(html_button, unsafe_allow_html=True)
+                # Pakai download_button (bukan link /app/static) karena file statis
+                # dibatasi 200 MB oleh Streamlit; ZIP 20 chapter bisa lebih besar.
+                st.download_button(
+                    label=item["label"],
+                    data=lambda p=item["path"]: open(p, "rb"),
+                    file_name=item["filename"],
+                    mime="application/zip",
+                    key=f"dl_{item['filename']}",
+                    on_click="ignore",
+                )
 
         st.markdown("<br>", unsafe_allow_html=True)
         if st.button("🗑️ Bersihkan Server & Mulai Baru", type="secondary"):
