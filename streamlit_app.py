@@ -33,6 +33,7 @@ st.markdown("""
         background-color: #3C3D37 !important; color: #ECDFCC !important; 
         border: 1px solid #697565 !important; border-radius: 10px !important; 
     }
+    .stTextInput input { min-height: 44px !important; }
 
     /* Tombol Style */
     .stButton > button, .stDownloadButton > button { 
@@ -59,6 +60,49 @@ st.markdown("""
     
     div[data-testid="stProgress"] > div > div > div > div { background-color: #ECDFCC !important; }
     h1, h2, h3, p, label { color: #ECDFCC !important; }
+
+    /* Dialog: overlay penuh + lebih gelap, panel di tengah */
+    div[data-testid="stDialog"] {
+        background: rgba(0, 0, 0, 0.78) !important;
+        backdrop-filter: blur(2px);
+        align-items: center !important;
+    }
+    div[data-testid="stDialog"] > div {
+        margin: auto !important;
+    }
+    /* Tombol konfirmasi hapus = merah */
+    div[data-testid="stDialog"] .stButton > button[kind="primary"] {
+        background-color: #B33A3A !important;
+        border-color: #B33A3A !important;
+        color: #FFFFFF !important;
+    }
+    div[data-testid="stDialog"] .stButton > button[kind="primary"]:hover {
+        background-color: #8F2D2D !important;
+        border-color: #8F2D2D !important;
+    }
+    div[data-testid="stCode"] pre, .stCode pre { font-size: 12px !important; }
+
+    /* Responsif untuk mobile */
+    @media (max-width: 640px) {
+        h1 { font-size: 1.6rem !important; }
+        .manga-card { padding: 12px !important; }
+        .stButton > button, .stDownloadButton > button {
+            min-height: 44px !important;
+            font-size: 13px !important;
+        }
+        .stTextInput input { font-size: 16px !important; }  /* cegah auto-zoom iOS */
+        div[data-testid="stRadio"] > div { flex-wrap: wrap !important; }
+        div[data-testid="stDialog"] > div { max-width: 94vw !important; }
+        .block-container { padding-left: 1rem !important; padding-right: 1rem !important; }
+        /* kolom menumpuk di HP agar tidak sempit */
+        div[data-testid="stHorizontalBlock"] { flex-direction: column !important; }
+        div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+            width: 100% !important;
+            flex: 1 1 100% !important;
+        }
+        /* tombol copy di blok kode lebih besar untuk jari */
+        div[data-testid="stCode"] button { min-width: 32px !important; min-height: 32px !important; }
+    }
     </style>
 
     <script>
@@ -279,31 +323,56 @@ if not st.session_state.get("_backfill"):
     st.session_state["_backfill"] = True
     backfill_history_ids()
 
+# --- AKSI DESTRUKTIF + KONFIRMASI ---
+def hapus_grup_riwayat(judul):
+    hist = [h for h in load_history() if (h.get("title") or "Tanpa judul") != judul]
+    save_history(hist)
+    st.session_state.history = hist
+
+def hapus_semua_riwayat():
+    save_history([])
+    st.session_state.history = []
+
+def hapus_semua_zip():
+    if os.path.isdir("static"):
+        for name in os.listdir("static"):
+            if name.lower().endswith(".zip"):
+                try:
+                    os.remove(os.path.join("static", name))
+                except OSError:
+                    pass
+    st.session_state.dl_list = []
+
+@st.dialog("Konfirmasi")
+def dialog_konfirmasi(pesan, aksi):
+    st.warning(pesan, icon=":material/warning:")
+    _, c_batal, c_ya = st.columns([1.6, 1, 1.5])
+    if c_ya.button("Ya, lanjutkan", type="primary", icon=":material/delete_forever:"):
+        aksi()
+        st.session_state.pending_action = None
+        st.rerun()
+    if c_batal.button("Batal", icon=":material/close:"):
+        st.session_state.pending_action = None
+        st.rerun()
+
 # --- UI ---
 st.markdown(f"<h1 style='text-align: center;'>{micon('menu_book', 34)} SHNGM</h1>", unsafe_allow_html=True)
 
 # --- PANDUAN AMBIL ID ---
-st.markdown(f"""
-<div class='guide-box'>
-    <h4 style='margin-top: 0px; margin-bottom: 10px; color: #ECDFCC;'>{micon('lightbulb')} Cara Mengambil ID Komik</h4>
-    <ol style='margin-bottom: 15px; padding-left: 20px; color: #ECDFCC;'>
-        <li>Buka web Shinigami dan masuk ke halaman profil komik yang ingin diunduh.</li>
-        <li>Lihat kolom alamat web (URL) di bagian atas browser.</li>
-        <li>Salin <b>HANYA</b> deretan kode acak di ujung link (setelah kata <code>/series/</code>).</li>
-    </ol>
-    <div style='background-color: #181C14; padding: 12px; border-radius: 8px; font-family: monospace; font-size: 13px; word-break: break-all; border: 1px solid #3C3D37;'>
-        <span style='color: #697565;'>https://c.shinigami.asia/series/</span><b style='color: #FFD700;'>b5f07831-f952-4919-af7c-aae4cadeb607</b>
-    </div>
-    <div style='margin-top: 8px; font-size: 12px; color: #697565;'>
-        {micon('touch_app', 16)} <i>Tempel ID-nya, atau ketik judul komik, di kotak pencarian bawah.</i>
-    </div>
-</div>
-""", unsafe_allow_html=True)
+with st.expander("Ketuk untuk menutup panduan mengambil ID komik", expanded=True, icon=":material/lightbulb:"):
+    st.markdown("""
+1. Buka halaman komik di web Shinigami, lalu lihat URL di browser.
+2. Salin **ID** di ujung link (setelah `/series/`), **atau** ketik judul komiknya langsung.
+3. Klik **CARI**, buka komik, pilih chapter, lalu mulai proses unduh.
+""")
+    st.code("https://c.shinigami.asia/series/b5f07831-f952-4919-af7c-aae4cadeb607", language=None)
+    st.caption("Cukup bagian ID-nya saja juga boleh, atau tempel URL penuh — keduanya dikenali.")
 
-col_in, col_sr = st.columns([3, 1])
-m_id = col_in.text_input("ID / Judul", placeholder="Tempel ID atau ketik judul komik...", label_visibility="collapsed")
+with st.form("cari_komik", border=False):
+    m_id = st.text_input("ID / Judul", placeholder="🔎 Tempel ID atau ketik judul komik...", label_visibility="collapsed")
+    submit_cari = st.form_submit_button("CARI", icon=":material/search:", type="primary", width="stretch")
 
-if col_sr.button("CARI", icon=":material/search:"):
+if submit_cari:
     teks = (m_id or "").strip()
     if teks:
         try:
@@ -518,7 +587,11 @@ with st.expander(f"Riwayat Download ({len(st.session_state.history)})", icon=":m
             if gi:
                 st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
             total_mb = sum(h["size"] for h in items) / 1024 / 1024
-            st.markdown(f"**{judul}** · {len(items)} ZIP · {total_mb:.0f} MB")
+            col_h, col_x = st.columns([5, 1])
+            col_h.markdown(f"**{judul}** · {len(items)} ZIP · {total_mb:.0f} MB")
+            if col_x.button("", key=f"del_grup_{judul}", icon=":material/delete:", help="Hapus grup ini dari riwayat"):
+                st.session_state.pending_action = {"jenis": "grup", "judul": judul}
+                st.rerun()
             manga_id = next((h.get("manga_id") for h in items if h.get("manga_id")), "")
             if manga_id:
                 st.code(manga_id, language=None)
@@ -540,22 +613,34 @@ with st.expander(f"Riwayat Download ({len(st.session_state.history)})", icon=":m
                     st.caption(f"{h['label']} • {mb:.0f} MB • {h['waktu']} • kedaluwarsa (file sudah dibersihkan)")
 
     if st.session_state.history and st.button("Hapus Riwayat", icon=":material/history_toggle_off:"):
-        st.session_state.history = []
-        save_history([])
+        st.session_state.pending_action = {"jenis": "semua"}
         st.rerun()
 
 # --- PEMBERSIHAN MANUAL (selalu tersedia) ---
 st.markdown("<br>", unsafe_allow_html=True)
 if st.button("Bersihkan Server & Mulai Baru", type="secondary", icon=":material/delete_sweep:"):
-    # Hapus SEMUA zip hasil unduhan di static, termasuk sisa sesi sebelumnya
-    if os.path.isdir("static"):
-        for name in os.listdir("static"):
-            if name.lower().endswith(".zip"):
-                try:
-                    os.remove(os.path.join("static", name))
-                except OSError:
-                    pass
-    st.session_state.dl_list = []
+    st.session_state.pending_action = {"jenis": "server"}
     st.rerun()
+
+# --- DIALOG KONFIRMASI AKSI DESTRUKTIF ---
+aksi = st.session_state.get("pending_action")
+if aksi:
+    jenis = aksi.get("jenis")
+    if jenis == "grup":
+        dialog_konfirmasi(
+            f"Riwayat untuk **{aksi['judul']}** akan dihapus. File ZIP di server tidak ikut terhapus.",
+            lambda: hapus_grup_riwayat(aksi["judul"]),
+        )
+    elif jenis == "semua":
+        dialog_konfirmasi(
+            "Seluruh riwayat download akan dihapus. File ZIP di server tidak ikut terhapus.",
+            hapus_semua_riwayat,
+        )
+    elif jenis == "server":
+        dialog_konfirmasi(
+            "Semua file ZIP di server akan dihapus permanen dan riwayatnya menjadi kedaluwarsa. "
+            "File yang sudah kamu unduh ke komputer tidak terpengaruh.",
+            hapus_semua_zip,
+        )
 
 st.markdown(f"<br><p style='text-align: center; color: #697565; font-size: 11px;'>{micon('bolt', 14)} Simple • Fast • No Sleep Mode Active</p>", unsafe_allow_html=True)
