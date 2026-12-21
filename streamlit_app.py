@@ -11,7 +11,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 # --- CONFIG ---
-st.set_page_config(page_title="SHNGM Downloader", page_icon=":material/menu_book:", layout="centered")
+st.set_page_config(page_title="ShngmDL", page_icon=":material/menu_book:", layout="centered")
 
 # --- CSS & JAVASCRIPT (ANTI-SLEEP) ---
 st.markdown("""
@@ -356,7 +356,7 @@ def dialog_konfirmasi(pesan, aksi):
         st.rerun()
 
 # --- UI ---
-st.markdown(f"<h1 style='text-align: center;'>{micon('menu_book', 34)} SHNGM</h1>", unsafe_allow_html=True)
+st.markdown(f"<h1 style='text-align: center;'>{micon('menu_book', 34)} ShngmDL</h1>", unsafe_allow_html=True)
 
 # --- PANDUAN AMBIL ID ---
 with st.expander("Ketuk untuk menutup panduan mengambil ID komik", expanded=True, icon=":material/lightbulb:"):
@@ -643,4 +643,4 @@ if aksi:
             hapus_semua_zip,
         )
 
-st.markdown(f"<br><p style='text-align: center; color: #697565; font-size: 11px;'>{micon('bolt', 14)} Simple • Fast • No Sleep Mode Active</p>", unsafe_allow_html=True)
+st.markdown(f"<br><p style='text-align: center; color: #697565; font-size: 11px;'>{micon('bolt', 14)} Simple • Fast • Shinigami</p>", unsafe_allow_html=True)
